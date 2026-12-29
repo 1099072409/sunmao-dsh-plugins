@@ -1,0 +1,11 @@
+# 常用语料：本包的 client 半边（chip）要上线，宿主必须先有一条 Loader 条目。
+#
+# 【20261130】DSH 的客户端插件图谱按 Loader 条目增量发布——没有条目就不发布
+# dsh.client 声明的 bundle，界面上的语料 chip 也就不存在（实证：/plugins/events
+# 图谱 110 条里有 jsong-project、无 jsong-snippets）。
+#
+# 这里刻意留空 `[]`：条目改由 jsong-project 的 apply 在运行时用
+# ctx.loader.create({ id: 'jsong-snippets', name: '@local/dsh-jsong-snippets' }) 补，
+# 启动和热重载都覆盖，而且不会和 patch 里的静态条目撞同一个 id。
+# 宿主路由也不在这里：由 jsong-project 经 snippets-host.js 挂载，本包 index.js 是空壳。
+[]

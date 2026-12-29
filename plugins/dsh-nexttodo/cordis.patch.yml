@@ -1,0 +1,6 @@
+# 空的 patch 层：这个 bundle 只为 client 半边存在。
+#
+# host 由 profile 的 cordis.patch.yml 以包名（@local/dsh-nexttodo）加载，那里带 hubUrl / accountRoot 等配置。
+# 不在这里再 insert 同一 id：两条来源加载同一个插件，行为不明确。
+# client 半边由 package.json 的 dsh.client 声明发布，dsh.profile.bundles 里必须列这个包。
+[]
