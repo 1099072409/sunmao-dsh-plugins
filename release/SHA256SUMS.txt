@@ -1,4 +1,4 @@
-531d902b8bc64d9ecdf54a463daf04bf566a512b244c75cffe6a9282093ffd36  nexttodo-dsh-nexttodo-1.0.0.zip
-39333b14eee3813c34b344ccc549f6fc14c1ef64fc5449545dc7ed727e4a7807  nexttodo-dsh-session-relay-1.0.0.zip
-841e086a3bb96fee240a29292cfd6dbb49ddf3ecc05824a62b1557757ab800d9  nexttodo-dsh-memory-1.0.0.zip
-9d26d509932e71fadf6325131388edc6fe70fe0cdb11c8018652f1cca78df9ad  nexttodo-dsh-snippets-1.0.0.zip
+e41b09c221ae6ce6af083258ccaab4d0d05157db26457619a6290414ee7ae5f5  nexttodo-dsh-nexttodo-1.0.0.zip
+99984bbad4a0bf8c5027d3e601d3b0a50c83f9f747ea97b1e8a8ad5a5211137d  nexttodo-dsh-session-relay-1.0.0.zip
+0ef53199310af204e7380b6ddea211e28a38e35baba9cf250a27ac534322eda2  nexttodo-dsh-memory-1.1.0.zip
+8a10f02c372a93d1fb25720432335ebd03167ba787418097fa7473eab22f42aa  nexttodo-dsh-snippets-1.0.0.zip

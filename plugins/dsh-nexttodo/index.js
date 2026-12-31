@@ -719,10 +719,28 @@ function hubConnLine(conn) {
 // 首轮（或换项目后）注入完整规范；之后每轮注入一行要点 + 项目体检摘要（带项目 id 的 issues 前 2 条），引导 agent 自己补齐。
 const COLLAB_DOC_PATH = 'A:/Workbuddy/10_projects/nexttodo/docs/v2/agent-collaboration.md'
 const COLLAB_REMINDER =
-  '【榫卯协作·每轮】开工/收尾先调 nt_project_audit(projectId) 按 issues 补齐：任务卡子项单独建（nt_subitem_add，不写进描述）、写前 nt_lock、完成 nt_done；功能画布只画真实运行链（入口→接口→函数/文件→存储/输出），nt:fn/iface/entry 必须绑真实代码、http 边写 meta.method/path、工程阶段归时间轴；展示按 layer L0–L6 分层成带、标题「[序号] 名称」、边标 R/W 或 METHOD /path。'
+  '【榫卯协作】只补相关高价值更新：待办先查重→子项单独建→写前锁/完成；改代码同步运行图（真实链路、绑代码、layer 分层排版、导览）；结论进知识库与记忆（project=当前项目名）；无变化不反复读同一工具。'
 const COLLAB_FALLBACK_RULES =
-  '【榫卯协作规范】任务卡与待办：先查重再 nt_task_create（描述写背景/验收标准/不做什么，子项绝不写进描述，用 nt_subitem_add 单独建）；写前 nt_lock，完成 nt_done，卡住写 waitingFor/blockedReason。功能画布：只画真实运行链 nt:entry→nt:iface→nt:fn/nt:mod→nt:store/nt:out，subtype/layer 必填，入口/接口/函数必须绑真实代码，连线走 nt_runtime_add_edge，工程阶段放时间轴，改动代码后同步运行图与导览（8–12 站）。'
+  '【榫卯协作规范】待办：先查重再 nt_task_create（描述=背景/验收/不做，子项用 nt_subitem_add 单独建）；写前 nt_lock、完成 nt_done，doing≤5。画布：只画真实运行链 nt:entry→nt:iface→nt:fn/nt:mod→nt:store/nt:out，入口/接口/函数绑真实代码，http 边带 meta.method/path，按 layer L0–L6 分带排版，改代码同步图与导览（8–12 站）。知识库：先查重再 nt_canvas_add_doc / nt_canvas_update_doc；记忆：长期结论用 nt_memory_add（project=当前项目名，不确定 proposed:true），整理用 nt_memory_pending → nt_memory_consolidate。'
+const COLLAB_REMINDER_EVERY = 8
+const COLLAB_CLEAN_NUDGE_EVERY = 20
 const collabGuideCache = new Map()
+// 每会话：上次体检指纹 / 上次注入轮次（只注入「首轮 + 体检变化 + 稀疏提醒」，稳态 0 额外 token）
+const collabFingerprintBySession = new Map()
+const collabTurnBySession = new Map()
+function capMap(map, key, val, cap = 800) {
+  map.set(key, val)
+  if (map.size > cap) map.delete(map.keys().next().value)
+}
+function guideFingerprint(guide) {
+  if (!guide) return 'nohub'
+  const sm = guide.summary || {}
+  const top = (Array.isArray(guide.topIssues) ? guide.topIssues : [])
+    .slice(0, 3)
+    .map((it) => `${it?.severity || ''}:${it?.code || ''}:${it?.targetId || ''}`)
+    .join('|')
+  return `${guide.guideVersion || ''}:${guide.health || ''}:${sm.issueTotal ?? 0}:${sm.warnCount ?? 0}:${sm.infoCount ?? 0}:${top}`
+}
 
 /** 拉取协作规范/体检（brief=true 取精简版）；失败返回 null（不拖慢/拖垮注入）。 */
 async function fetchAgentGuide(cfg, projectId, brief) {
@@ -742,15 +760,12 @@ async function fetchAgentGuide(cfg, projectId, brief) {
   }
 }
 
-function formatContractText(guide) {
+function formatCollabEssentials(guide) {
   const c = guide?.contract
-  if (!c || !Array.isArray(c.sections) || c.sections.length === 0) return ''
-  const out = [`【榫卯协作规范 v${c.version || '?'}｜任务卡 · 待办 · 功能画布展示】`]
-  for (const sec of c.sections) {
-    out.push(`■ ${sec.title}`)
-    for (const rule of sec.rules || []) out.push(`- ${rule}`)
-  }
-  return out.join('\n')
+  const essentials = Array.isArray(guide?.essentials) ? guide.essentials : Array.isArray(c?.essentials) ? c.essentials : []
+  if (!essentials.length) return ''
+  const ver = guide?.guideVersion || c?.version || '?'
+  return [`【榫卯协作规范 v${ver}｜待办 · 画布排版 · 知识库 · 记忆】`, ...essentials.map((r) => `- ${r}`)].join('\n')
 }
 
 function clipText(text, n) {
@@ -776,21 +791,50 @@ function formatAuditBrief(brief) {
   return lines.join('\n')
 }
 
-async function buildCollabBlock(cfg, conn, detailed) {
-  const projectId = conn?.ok ? conn.projectId : ''
-  const parts = []
-  if (detailed) {
-    const full = await fetchAgentGuide(cfg, projectId, false)
-    const contract = formatContractText(full)
-    parts.push(contract || COLLAB_FALLBACK_RULES)
+async function buildCollabBlock(cfg, conn, detailed, sessionId, turn) {
+  const sid = String(sessionId || '')
+  const tn = Number(turn) || 0
+  if (!conn?.ok) {
+    // 离线只提示一次（首轮或在线→离线变化）；之后不每轮重复占 token
+    const offlineKey = 'offline'
+    if (!detailed && collabFingerprintBySession.get(sid) === offlineKey) return ''
+    capMap(collabFingerprintBySession, sid, offlineKey)
+    capMap(collabTurnBySession, sid, tn)
+    return detailed
+      ? '【榫卯协作】榫卯暂未连接；恢复后先调 nt_project_audit(projectId) 体检，再按 issues 补齐待办/画布/知识库/记忆。'
+      : ''
   }
-  parts.push(COLLAB_REMINDER)
+  const projectId = conn.projectId || ''
   const brief = await fetchAgentGuide(cfg, projectId, true)
-  const audit = formatAuditBrief(brief)
-  if (audit) parts.push(audit)
-  else if (!conn?.ok) parts.push('（榫卯暂未连接；恢复后先调 nt_project_audit 体检）')
-  parts.push(`完整规范也可 Read ${COLLAB_DOC_PATH}`)
-  return parts.join('\n')
+  const fp = guideFingerprint(brief)
+  const prev = collabFingerprintBySession.get(sid)
+  const prevTurn = collabTurnBySession.get(sid)
+  const total = Number(brief?.summary?.issueTotal ?? 0)
+  const ago = prevTurn === undefined ? 999 : tn - prevTurn
+  if (detailed) {
+    const parts = [formatCollabEssentials(brief) || COLLAB_FALLBACK_RULES]
+    const audit = formatAuditBrief(brief)
+    if (audit) parts.push(audit)
+    parts.push(`细则：Read ${COLLAB_DOC_PATH}；或 nt_project_audit(projectId, full:true)（默认精简省 token）`)
+    capMap(collabFingerprintBySession, sid, fp)
+    capMap(collabTurnBySession, sid, tn)
+    return parts.join('\n')
+  }
+  const changed = fp !== prev
+  const dueReminder = total > 0 && ago >= COLLAB_REMINDER_EVERY
+  const dueClean = total === 0 && ago >= COLLAB_CLEAN_NUDGE_EVERY
+  // 稳态（体检没变化、无未处理 issues）完全不注入
+  if (!changed && !dueReminder && !dueClean) return ''
+  capMap(collabFingerprintBySession, sid, fp)
+  capMap(collabTurnBySession, sid, tn)
+  if (changed) {
+    const audit = formatAuditBrief(brief)
+    return audit || COLLAB_REMINDER
+  }
+  if (dueReminder) {
+    return `【项目体检·${brief?.health || '?'}】仍有 ${total} 条待补（warn ${brief?.summary?.warnCount ?? 0}/info ${brief?.summary?.infoCount ?? 0}）；收尾前 nt_project_audit(projectId) 处理并回写待办/画布/知识库/记忆。`
+  }
+  return COLLAB_REMINDER
 }
 
 function projectMarker(cfg, current, conn) {
@@ -1614,8 +1658,11 @@ export async function apply(ctx, config) {
             if (injected.size > 200) injected.delete(injected.keys().next().value)
             texts.push(firstTurn ? projectMarker(cfg, current, conn) : await buildProjectSection(cfg, current, conn))
           }
-          // 已绑定项目：每轮附协作规范要点 + 项目体检摘要，引导 agent 主动补齐任务卡/待办/功能画布；未绑定只保留首轮提示
-          if (current) texts.push(await buildCollabBlock(cfg, conn, firstForProject))
+          // 已绑定项目：首轮/换项目注入精简规范 + 体检；之后只在体检变化或稀疏提醒时注入，稳态 0 额外 token
+          if (current) {
+            const block = await buildCollabBlock(cfg, conn, firstForProject, sessionId, payload.turn)
+            if (block) texts.push(block)
+          }
           if (texts.length === 0) return decision
 
           return {
